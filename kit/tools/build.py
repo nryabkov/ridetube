@@ -390,7 +390,7 @@ def build_start_widget(spec, app_id, icon_src, out):
     return {'component': comp, 'layout': ui['containers']['500']['components'][str(WIDGET_COMPONENT_ID)]['cells']['Widget']['value']}
 
 
-def build(app_id, language='en'):
+def build(app_id, language='en', include_sdk=True):
     spec = json.load(open(os.path.join(APPS, app_id, 'app.json'), encoding='utf-8'))
     spec = localize_spec(spec, language)
     spec.setdefault('id', app_id)
@@ -400,7 +400,6 @@ def build(app_id, language='en'):
     src = os.path.join(stage, 'source')
     os.makedirs(os.path.join(src, 'javascript', 'kit'))
     os.makedirs(os.path.join(src, 'config'))
-    os.makedirs(os.path.join(src, 'node_modules', 'oap-sdk'))
     # the licences travel with the package: the repo's own, the kit's (MIT), the third-party ones (fonts too)
     for name, out in (('LICENSE', 'LICENSE'), ('THIRD_PARTY_LICENSES', 'THIRD_PARTY_LICENSES'), ('kit/LICENSE', 'LICENSE.kit')):
         if os.path.exists(os.path.join(ROOT, name)):
@@ -504,8 +503,11 @@ def build(app_id, language='en'):
     # the corner credit of each catalog the package carries, drawn while that language is chosen (credits.js)
     locale['credits'] = {tag: credit(tag)['corner'] for tag in languages() if credit(tag)}
     json.dump(locale, open(os.path.join(src, 'javascript', 'kit', 'locale.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
-    shutil.copy(os.path.join(SDK, 'index.js'), os.path.join(src, 'node_modules', 'oap-sdk', 'index.js'))
-    shutil.copy(os.path.join(SDK, 'package.json'), os.path.join(src, 'node_modules', 'oap-sdk', 'package.json'))
+    if include_sdk:
+        sdk_dir = os.path.join(src, 'node_modules', 'oap-sdk')
+        os.makedirs(sdk_dir)
+        for name in ('index.js', 'package.json'):
+            shutil.copy(os.path.join(SDK, name), os.path.join(sdk_dir, name))
 
     # --- rhmiData: package format (inside source/) and installed format ---
     icon = spec['id'] + '_icon.png'
@@ -594,11 +596,12 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--language', choices=languages(), default='en')
+    parser.add_argument('--store', action='store_true', help='Build without the SDK supplied by MGU Store')
     parser.add_argument('apps', nargs='*')
     args = parser.parse_args()
     ids = args.apps or sorted(d for d in os.listdir(APPS) if os.path.exists(os.path.join(APPS, d, 'app.json')))
     for i in ids:
-        build(i, args.language)
+        build(i, args.language, include_sdk=not args.store)
 
 
 if __name__ == '__main__':
