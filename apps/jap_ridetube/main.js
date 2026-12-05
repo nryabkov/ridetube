@@ -148,6 +148,7 @@ mgu.run({
         const proxySwitch = followStoreProxy(settings, model);   // the MGU Store's proxy for RideTube too (the address is the Store's)
         model.autoDl = Number(settings.get('auto_download')) || 0;   // (0.6.0) new Subscriptions videos kept on the car, on Wi-Fi
         settings.onChange((key, value) => { if (key === 'ytdlp_auto') model.setYtdlpAuto(value !== false); proxySwitch(key, value); if (key === 'auto_download') model.setAutoDl(value); });
+        let web = null, webFrame = null, webBox = null, webError = '';
         let mode = 'home', browse = 'home', dirty = true;   // browse: the list the player goes back to
         // the page's loop (ctx.loop, end of run): input that comes through signals, not the kit, kicks it
         let viewLoop = null;
@@ -493,6 +494,12 @@ mgu.run({
             if (dir && !onCtl(a.ctls, x, y)) taps = { dir, t: now, x, y, n: 0, ctls: a.ctls };
         }
         if (ctx.onTouch) ctx.onTouch((phase, sx, sy) => {
+            if (web) {
+                const b = webBox, active = web;
+                if (phase === 3 && b && webAllowed() && sx >= b.x && sy >= b.y && sx < b.x+b.w && sy < b.y+b.h)
+                    Promise.resolve(active.page.tap(Math.floor((sx-b.x)*b.fw/b.w), Math.floor((sy-b.y)*b.fh/b.h))).catch(e => { if (active === web) webFailure(e); });
+                return true;
+            }
             // a finger moved on the side pane's text: it scrolls (a line every PANE_LINE px); not moved, a tap as before
             const pb = paneBody;
             if (phase === 1) paneDrag = pb && mode === 'player' && sx / pb.s >= pb.x0 && sy / pb.s >= pb.y0 && sy / pb.s < pb.y1 ? { sy, top: paneTop, moved: false } : null;
@@ -534,6 +541,47 @@ mgu.run({
         }
         // preparing: its percentage, or the network lost and the daemon trying again
         const prepText = () => (model.retry ? message('No connection - trying again ({count})...', { count: model.retry }) : message('Preparing... {percent} %', { percent: Math.round(model.pct || 0) }));
+        // Use the installed Chromium runtime under RideTube's own UID and profile.
+        // No connection to Browser's control socket or access to its signed-in profile.
+        const webAllowed = () => mode === 'player' && !noVideo() && ui.isVisible('VIEW') && (!ui.hasFocus || ui.hasFocus('VIEW'));
+        function closeWeb() {
+            const old = web;
+            web = null; webFrame = null; webBox = null; dirty = true;
+            if (old) { old.page.detach(); old.session.destroy(); }
+        }
+        function webFailure(error) {
+            webError = 'Web player: ' + (error && error.code || 'session unavailable');
+            closeWeb();
+        }
+        async function openWeb() {
+            if (web || !webAllowed()) return;
+            webError = '';
+            let active;
+            try {
+                const base = '/var/opt/mgu-browser/current';
+                const engine = fs.realpathSync('/var/opt/mgu-browser-engine/current/engine');
+                const Session = require(base + '/backend/browser_session');
+                const Page = require('./watch_page');
+                const session = new Session({
+                    gate: { check: () => ({ allowed: !!active && web === active && webAllowed() }) },
+                    binary: base + '/browser-launch',
+                    profileRoot: path.join(path.dirname(settings.file), 'watch-profiles'),
+                    viewport: { width: 960, height: 384 }, frameInterval: 100,
+                    env: { MGU_BROWSER_ENGINE_ROOT: engine, FONTCONFIG_FILE: engine + '/fonts.conf',
+                        CHROME_DEVEL_SANDBOX: engine + '/chrome-sandbox' }
+                });
+                const page = new Page(session, frame => {
+                    if (web !== active || !webAllowed()) return;
+                    setImage(POOL0 + POOL, frame.width, frame.height, frame.rgba);
+                    webFrame = frame; dirty = true;
+                });
+                web = active = { session, page };
+                session.on('fault', e => { if (web === active) webFailure(e); });
+                session.on('blocked', () => { if (web === active) closeWeb(); });
+                dirty = true;
+                await page.open(model.id, { useLocalProxy: settings.get('web_vless') === true });
+            } catch (e) { if (web === active || !active) webFailure(e); }
+        }
         // a failed play: Try again (the same video, the queue kept)
         const again = () => { if (model.id) play(model.id, model.item(model.id)); };
         /* ---------- SponsorBlock: per category Skip, a Skip button (ask) or Off (Settings) ---------- */
@@ -813,6 +861,7 @@ mgu.run({
         // the controller pushed left in the player: back to the list it came from; pushed left at a channel's
         // edge (the rail): back to Subscriptions (a playlist's: to Playlists). Both put the controller back on the tile it left from
         if (ctx.onBack) ctx.onBack((edge) => {
+            if (web) { closeWeb(); return true; }
             if (mode === 'player') { goBack(browse); return true; }
             if (mode === 'channel' && edge) { goBack(chanFrom); return true; }
             if (mode === 'list' && edge) { goBack('pl'); return true; }
@@ -830,7 +879,8 @@ mgu.run({
         const gpu = () => (ctx.display && ctx.display.gpu && ctx.display.gpu.native ? ctx.display.gpu : null);
         function sync() {
             const shown = ui.isVisible('VIEW') && (!ui.hasFocus || ui.hasFocus('VIEW'));
-            const want = mode === 'player' && shown && !noVideo();
+            if (web && !webAllowed()) closeWeb();
+            const want = !web && mode === 'player' && shown && !noVideo();
             model.setWantVideo(want);
             // the file ytdec writes; a new one (ytdec restarted) is named to the renderer again
             let cur = null;
@@ -1575,6 +1625,19 @@ mgu.run({
             const ctls = [];                               // the controls this frame shows (a double tap on them is theirs)
             const tg = (x, y, w, h, run, key, r, turn, hold) => { ctls.push({ x, y, w, h }); return cv.target(x - dx, y - dy, w, h, run, key, r, turn, hold); };
             cv.xf(1, 0, 0).fillRect(0, 0, pl.w, pl.h, '#000000');
+            if (web && webAllowed()) {
+                const active = web;
+                const invoke = fn => Promise.resolve(fn()).catch(e => { if (web === active) webFailure(e); });
+                if (webFrame) {
+                    const fw = webFrame.width, fh = webFrame.height, scale = Math.min(pl.w/fw, pl.h/fh);
+                    const w = Math.floor(fw*scale), h = Math.floor(fh*scale);
+                    webBox = { x: Math.floor((pl.w-w)/2), y: Math.floor((pl.h-h)/2), w, h, fw, fh };
+                    cv.picture(POOL0 + POOL, webBox.x, webBox.y, w, h, 0);
+                } else cv.text('Opening YouTube…', pl.w/2, pl.h/2, 28, '#ffffff', { literal:true, align:'center' });
+                cv.xf();
+                tg(0,0,FW,SH,() => invoke(() => active.page.press()),'ov:web',0,delta => invoke(() => active.page.turn(delta)));
+                return;
+            }
             seekBar = null;                                // (set again where this frame draws the bar)
             const pod = model.active() && noVideo();   // driving: podcast mode (no picture, big controls, always shown)
             const pane = !pod && paneShown();
@@ -1723,7 +1786,13 @@ mgu.run({
                 });
                 cv.text(translate(fl ? 'Unzoom' : 'Zoom'), zx, cy + 76, 22, '#dddddd', { literal: true, align: 'center' });
             } else if (model.state === 'error' && model.id && model.connected) {
-                const tx = cx - 105, lx = cx + 105; // the pair centred under the title
+                const verify = /blocking this connection as a bot|not a bot/i.test(model.error || '');
+                const tx = cx - (verify ? 225 : 105), lx = cx + (verify ? 225 : 105);
+                if (verify) {
+                    ctl('ov:web', cx, cy, 48, openWeb, c => tri(cv, cx, cy, 32, c));
+                    cv.text('Open YouTube', cx, cy + 100, 26, '#dddddd', { literal:true, align:'center' });
+                    if (webError) mid = webError;
+                }
                 ctl('ov:play', tx, cy, 58, again, (c) => retryGlyph(cv, tx, cy, 26, c));
                 cv.text(translate('Try again'), tx, cy + 100, 26, '#dddddd', { literal: true, align: 'center' });
                 // beside it: the logs page (an arrow going up, out of the car)

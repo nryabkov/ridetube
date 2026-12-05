@@ -445,6 +445,12 @@
       "default": true
     },
     {
+      "key": "web_vless",
+      "label": "Web player: use local VLESS proxy (127.0.0.1:10981)",
+      "type": "bool",
+      "default": false
+    },
+    {
       "key": "store_proxy",
       "label": "Use the MGU Store's proxy when one is set there (Settings → Proxy in the Store; off: direct)",
       "type": "bool",
