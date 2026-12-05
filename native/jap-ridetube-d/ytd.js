@@ -2651,7 +2651,7 @@ Daemon.prototype.libraryItems = function () {
         const busy = this.dl || this.dlStopping, ready = !(busy && busy.id === m.id) && isReady(path.join(this.opts.cacheDir, m.id));
         const o = { id: m.id, title: String(m.title || m.id), channel: String(m.channel || ''), duration_s: m.duration_s > 0 ? m.duration_s : null, ready: ready };
         if (m.auto) o.auto = true;
-        if (!ready && m.failed) o.error = 'download failed';
+        if (!ready && m.failed) o.error = m.failureReason === 'youtube_bot_check' ? m.failureReason : 'download failed';
         else if (!ready && this.dl && this.dl.id === m.id) o.pct = this.dl.pct;
         else if (!ready && this.dlFull) o.error = 'not enough space';
         return o;
@@ -2780,7 +2780,12 @@ Daemon.prototype.pumpDownload = function () {
             this.log('download ' + id + ': ' + why + ' (' + fails[id] + '/' + this.opts.dlTries + ')' + (last ? ', given up' : ''));
             if (last) {   // kept as failed (asked again by hand: tried again), so a reboot does not retry it; an auto one goes
                 try {
-                    if (m.auto) { (this.autoBad || (this.autoBad = {}))[id] = true; fs.unlinkSync(this.savedFile(id)); } else this.writeSaved(id, Object.assign(m, { failed: true }));
+                    if (m.auto) { (this.autoBad || (this.autoBad = {}))[id] = true; fs.unlinkSync(this.savedFile(id)); } else {
+                        m.failed = true;
+                        if (/blocking this connection as a bot|not a bot/i.test(why)) m.failureReason = 'youtube_bot_check';
+                        else delete m.failureReason;
+                        this.writeSaved(id, m);
+                    }
                 } catch (e) { this.log('download ' + id + ': ' + e.message); }
                 if (!(this.cur && this.cur.id === id) && this.preparing !== id) { try { this.rmTree(dir); } catch (e) { this.log('download ' + id + ': ' + e.message); } }
             }
