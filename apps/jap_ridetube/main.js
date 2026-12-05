@@ -1068,7 +1068,8 @@ mgu.run({
             else if (meta) cv.text(fit(cv, meta, 20, TW, LIT), x, my, 20, C.dim, LIT);
         }
         // a download's state, as its tile and the player's button say it
-        const dlText = (r) => (r.error === 'not enough space' ? translate('Not enough space') : r.error ? translate('Download failed')
+        const dlText = (r) => (r.error === 'youtube_bot_check' ? translate('YouTube blocked this download')
+            : r.error === 'not enough space' ? translate('Not enough space') : r.error ? translate('Download failed')
             : r.pct > 0 ? message('Downloading {percent} %', { percent: r.pct }) : translate('Downloading...'));
         // Continue watching and On this car: what plays signed out, offline (cap download for the second)
         const offlineSecs = () => (model.resume.length ? [{ title: translate('Continue watching'), items: model.resume }] : [])
