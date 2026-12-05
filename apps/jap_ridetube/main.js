@@ -550,11 +550,16 @@ mgu.run({
             if (old) { old.page.detach(); old.session.destroy(); }
         }
         function webFailure(error) {
-            webError = 'Web player: ' + (error && error.code || 'session unavailable');
+            const code = error && typeof error.code === 'string' && /^[A-Z0-9_]{1,32}$/.test(error.code)
+                ? error.code : error && error.message === 'Browser-Pipe beendet' ? 'browser_pipe_closed' : 'session_unavailable';
+            log.warn('web_player_failed', code);
+            webError = 'YouTube page did not open (' + code + ')';
             closeWeb();
+            kick();
         }
         async function openWeb() {
             if (web || !webAllowed()) return;
+            log.info('web_player_open_requested');
             webError = '';
             let active;
             try {
@@ -562,16 +567,21 @@ mgu.run({
                 const engine = fs.realpathSync('/var/opt/mgu-browser-engine/current/engine');
                 const Session = require(base + '/backend/browser_session');
                 const Page = require('./watch_page');
+                const profileRoot = path.join(path.dirname(settings.file), 'watch-profiles');
                 const session = new Session({
                     gate: { check: () => ({ allowed: !!active && web === active && webAllowed() }) },
                     binary: base + '/browser-launch',
-                    profileRoot: path.join(path.dirname(settings.file), 'watch-profiles'),
+                    profileRoot,
                     viewport: { width: 960, height: 384 }, frameInterval: 100,
-                    env: { MGU_BROWSER_ENGINE_ROOT: engine, FONTCONFIG_FILE: engine + '/fonts.conf',
+                    // RideTube's OAP process may inherit an unwritable home. Crashpad needs
+                    // a writable config path even when Chromium crash reporting is disabled.
+                    env: { HOME: profileRoot, XDG_CONFIG_HOME: profileRoot, XDG_CACHE_HOME: profileRoot,
+                        MGU_BROWSER_ENGINE_ROOT: engine, FONTCONFIG_FILE: engine + '/fonts.conf',
                         CHROME_DEVEL_SANDBOX: engine + '/chrome-sandbox' }
                 });
                 const page = new Page(session, frame => {
                     if (web !== active || !webAllowed()) return;
+                    if (!webFrame) log.info('web_player_first_frame');
                     setImage(POOL0 + POOL, frame.width, frame.height, frame.rgba);
                     webFrame = frame; dirty = true;
                 });
@@ -580,6 +590,7 @@ mgu.run({
                 session.on('blocked', () => { if (web === active) closeWeb(); });
                 dirty = true;
                 await page.open(model.id, { useLocalProxy: settings.get('web_vless') === true });
+                if (web === active) log.info('web_player_session_started');
             } catch (e) { if (web === active || !active) webFailure(e); }
         }
         // a failed play: Try again (the same video, the queue kept)
