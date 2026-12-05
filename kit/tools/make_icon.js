@@ -15,7 +15,19 @@ const c = new Canvas(140, 140);
 const rad = (d) => d * Math.PI / 180;
 const pt = (cx, cy, r, a) => [cx + Math.sin(rad(a)) * r, cy - Math.cos(rad(a)) * r];
 
-if (glyph === 'gauge') {
+if (glyph === 'ridetube-fork') {
+    // Synthwave play tile with a cyan fork mark, readable on the iDrive grid.
+    c.roundRect(11, 24, 118, 92, 22, '#221332');
+    c.strokeRoundRect(14, 27, 112, 86, 20, 6, '#ff4ab8');
+    c.triangle([[47, 46], [47, 94], [86, 70]], W);
+    c.circle(109, 101, 24, '#221332');
+    c.line(109, 113, 109, 100, 4, '#67eeff');
+    c.line(109, 101, 100, 91, 4, '#67eeff');
+    c.line(109, 101, 118, 91, 4, '#67eeff');
+    c.circle(100, 90, 4, '#67eeff');
+    c.circle(118, 90, 4, '#67eeff');
+    c.circle(109, 114, 4, '#67eeff');
+} else if (glyph === 'gauge') {
     c.arc(70, 76, 46, 54, -135, 135, W, { round: true });
     c.arc(70, 76, 46, 54, 75, 135, A, { round: true });
     for (let a = -135; a <= 135; a += 45) { const [x0, y0] = pt(70, 76, 34, a), [x1, y1] = pt(70, 76, 40, a); c.line(x0, y0, x1, y1, 4, W); }

@@ -337,7 +337,7 @@ def manifest_for(spec):
 
 def make_icon(spec, out):
     src = os.path.join(APPS, spec['id'], 'icon.png')
-    if os.path.exists(src):
+    if not spec.get('generateIcon') and os.path.exists(src):
         shutil.copy(src, out)
         return
     # rendered by the kit's own canvas (node) so no extra tooling is needed
