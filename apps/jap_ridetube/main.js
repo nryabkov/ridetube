@@ -149,6 +149,7 @@ mgu.run({
         model.autoDl = Number(settings.get('auto_download')) || 0;   // (0.6.0) new Subscriptions videos kept on the car, on Wi-Fi
         settings.onChange((key, value) => { if (key === 'ytdlp_auto') model.setYtdlpAuto(value !== false); proxySwitch(key, value); if (key === 'auto_download') model.setAutoDl(value); });
         let web = null, webFrame = null, webBox = null, webError = '';
+        let failedDownload = null;
         let mode = 'home', browse = 'home', dirty = true;   // browse: the list the player goes back to
         // the page's loop (ctx.loop, end of run): input that comes through signals, not the kit, kicks it
         let viewLoop = null;
@@ -173,7 +174,8 @@ mgu.run({
             if (m === 'risk') riskAsk = true;
             if (m !== mode) { dirty = true; if (laid.mode === mode && laid.where[focusKey]) backKey[mode] = focusKey; }   // (a tile of this page)
             mode = m;
-            if (m !== 'player' && m !== 'logs' && m !== 'clock' && m !== 'risk' && m !== 'news' && m !== 'signin') browse = m; else if (m === 'player') wake();
+            if (m !== 'download-error') failedDownload = null;
+            if (m !== 'download-error' && m !== 'player' && m !== 'logs' && m !== 'clock' && m !== 'risk' && m !== 'news' && m !== 'signin') browse = m; else if (m === 'player') wake();
             openFeed(); sync(); labels();
         }
         function goBack(m) {
@@ -543,7 +545,7 @@ mgu.run({
         const prepText = () => (model.retry ? message('No connection - trying again ({count})...', { count: model.retry }) : message('Preparing... {percent} %', { percent: Math.round(model.pct || 0) }));
         // Use the installed Chromium runtime under RideTube's own UID and profile.
         // No connection to Browser's control socket or access to its signed-in profile.
-        const webAllowed = () => mode === 'player' && !noVideo() && ui.isVisible('VIEW') && (!ui.hasFocus || ui.hasFocus('VIEW'));
+        const webAllowed = () => (mode === 'player' || mode === 'download-error') && !noVideo() && ui.isVisible('VIEW') && (!ui.hasFocus || ui.hasFocus('VIEW'));
         function closeWeb() {
             const old = web;
             web = null; webFrame = null; webBox = null; dirty = true;
@@ -557,7 +559,7 @@ mgu.run({
             closeWeb();
             kick();
         }
-        async function openWeb() {
+        async function openWeb(videoId = model.id) {
             if (web || !webAllowed()) return;
             log.info('web_player_open_requested');
             webError = '';
@@ -589,7 +591,7 @@ mgu.run({
                 session.on('fault', e => { if (web === active) webFailure(e); });
                 session.on('blocked', () => { if (web === active) closeWeb(); });
                 dirty = true;
-                await page.open(model.id, { useLocalProxy: settings.get('web_vless') === true });
+                await page.open(videoId, { useLocalProxy: settings.get('web_vless') === true });
                 if (web === active) log.info('web_player_session_started');
             } catch (e) { if (web === active || !active) webFailure(e); }
         }
@@ -873,6 +875,7 @@ mgu.run({
         // edge (the rail): back to Subscriptions (a playlist's: to Playlists). Both put the controller back on the tile it left from
         if (ctx.onBack) ctx.onBack((edge) => {
             if (web) { closeWeb(); return true; }
+            if (mode === 'download-error') { webError = ''; goBack(browse); return true; }
             if (mode === 'player') { goBack(browse); return true; }
             if (mode === 'channel' && edge) { goBack(chanFrom); return true; }
             if (mode === 'list' && edge) { goBack('pl'); return true; }
@@ -922,7 +925,7 @@ mgu.run({
         };
         const LIT = { literal: true }, LITB = { literal: true, font: 'bold' };
         const C = { bg: '#0f0f0f', card: '#212121', ph: '#272727', text: '#f1f1f1', dim: '#aaaaaa', red: '#ff3f8e', cyan: '#3ad6ff', amber: '#ffd36b' };   // YouTube's dark greys   // red: the accent (neon pink)
-        const browsing = () => mode !== 'player';
+        const browsing = () => mode !== 'player' && mode !== 'download-error';
 
         // thumbs: a pool of picture ids by video, least recently drawn reused (the renderer holds 64 pictures an app)
         const pool = new Map(), free = Array.from({ length: POOL }, (_, i) => POOL0 + i);
@@ -1228,7 +1231,13 @@ mgu.run({
                 for (let i = 0; i < n; i++) {
                     const r = row.items[i], x = X0 + (i - off) * PITCH, key = letter + ':' + ri + ':' + r.id;
                     if (shown && i >= off - 1 && i <= off + PER_ROW && x + TW > RAIL_W && x < W) (row.chan || r.act ? drawChan : row.pl ? drawPlTile : drawTile)(cv, r, x, ty, key);
-                    const run = r.act ? () => r.act() : row.chan ? () => openChannel(r) : row.pl ? () => openPlaylist(r) : () => play(r.id, r, row.all);
+                    const run = r.act ? () => r.act() : row.chan ? () => openChannel(r) : row.pl ? () => openPlaylist(r) : () => {
+                        if (r.ready === false && r.error === 'youtube_bot_check' && cv.place && cv.place.full) {
+                            failedDownload = r;
+                            webError = '';
+                            show('download-error');
+                        } else play(r.id, r, row.all);
+                    };
                     if (cv.own) { cv.target(x - 10, ty - 10, TW + 20, TILE_H + 16, run, key, 18); where[key] = { ri, i }; }
                 }
             });
@@ -1650,6 +1659,22 @@ mgu.run({
                 tg(0,0,FW,SH,() => invoke(() => active.page.press()),'ov:web',0,delta => invoke(() => active.page.turn(delta)));
                 return;
             }
+            if (mode === 'download-error') {
+                cv.xf();
+                say(cv, dlText(failedDownload), webError || failedDownload.title || failedDownload.id);
+                if (noVideo()) {
+                    cv.text(translate('Video returns when parked'), W / 2, 400, 24, C.dim, { literal: true, align: 'center' });
+                } else {
+                    const x = W / 2 - 150, y = 365;
+                    cv.roundRect(x, y, 300, 58, 12, focusKey === 'ov:web' ? '#555555' : '#303030');
+                    cv.text(translate('Open YouTube'), W / 2, y + 38, 25, '#ffffff', { literal: true, align: 'center' });
+                    cv.target(x, y, 300, 58, () => openWeb(failedDownload.id), 'ov:web', 12);
+                }
+                const retryY = 440;
+                cv.text(translate('Open in RideTube'), W / 2, retryY + 31, 24, '#dddddd', { literal: true, align: 'center' });
+                cv.target(W / 2 - 150, retryY, 300, 48, () => play(failedDownload.id, failedDownload), 'download:open', 12);
+                return;
+            }
             seekBar = null;                                // (set again where this frame draws the bar)
             const pod = model.active() && noVideo();   // driving: podcast mode (no picture, big controls, always shown)
             const pane = !pod && paneShown();
@@ -1801,7 +1826,7 @@ mgu.run({
                 const verify = /blocking this connection as a bot|not a bot/i.test(model.error || '');
                 const tx = cx - (verify ? 225 : 105), lx = cx + (verify ? 225 : 105);
                 if (verify) {
-                    ctl('ov:web', cx, cy, 48, openWeb, c => tri(cv, cx, cy, 32, c));
+                    ctl('ov:web', cx, cy, 48, () => openWeb(), c => tri(cv, cx, cy, 32, c));
                     cv.text('Open YouTube', cx, cy + 100, 26, '#dddddd', { literal:true, align:'center' });
                     if (webError) mid = webError;
                 }
@@ -2148,7 +2173,8 @@ mgu.run({
                 const cv = ctx.canvas(W, H).clear(C.bg);
                 frameNo++;
                 inset(cv);
-                if (mode === 'player' && cv.own && cv.place && cv.place.full) drawFull(cv);
+                if ((mode === 'player' || mode === 'download-error') && cv.own && cv.place && cv.place.full) drawFull(cv);
+                else if (mode === 'download-error') say(cv, dlText(failedDownload), webError || failedDownload.title || failedDownload.id);
                 else {
                     if (browsing()) drawRail(cv);
                     if (mode === 'player') drawPlayer(cv); else if (mode === 'channel') drawChannel(cv); else if (mode === 'results') drawResults(cv);
