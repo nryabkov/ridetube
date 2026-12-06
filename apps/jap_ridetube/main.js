@@ -1637,6 +1637,34 @@ mgu.run({
             if (barT) barT();
         }
         let removeArmed = null;   // {id, t}: the player's Downloaded pressed once (ov:dl)
+        function drawWebPage(cv, width, height, native) {
+            const active = web;
+            const invoke = fn => Promise.resolve(fn()).catch(e => { if (web === active) webFailure(e); });
+            if (webFrame) {
+                const fw = webFrame.width, fh = webFrame.height;
+                const scale = Math.min(width / fw, height / fh);
+                const w = Math.floor(fw * scale), h = Math.floor(fh * scale);
+                webBox = { x: Math.floor((width - w) / 2), y: Math.floor((height - h) / 2), w, h, fw, fh };
+                if (native) cv.picture(POOL0 + POOL, webBox.x, webBox.y, w, h, 0);
+                else cv.image(POOL0 + POOL, webBox.x, webBox.y, w, h);
+            } else cv.text('Opening YouTube…', width / 2, height / 2, 28, '#ffffff', { literal: true, align: 'center' });
+            return { press: () => invoke(() => active.page.press()),
+                turn: delta => invoke(() => active.page.turn(delta)) };
+        }
+        function drawDownloadError(cv) {
+            say(cv, dlText(failedDownload), webError || failedDownload.title || failedDownload.id);
+            if (noVideo()) {
+                cv.text(translate('Video returns when parked'), W / 2, 400, 24, C.dim, { literal: true, align: 'center' });
+            } else {
+                const x = W / 2 - 150, y = 365;
+                cv.roundRect(x, y, 300, 58, 12, focusKey === 'ov:web' ? '#555555' : '#303030');
+                cv.text(translate('Open YouTube'), W / 2, y + 38, 25, '#ffffff', { literal: true, align: 'center' });
+                cv.target(x, y, 300, 58, () => openWeb(failedDownload.id), 'ov:web', 12);
+            }
+            const retryY = 440;
+            cv.text(translate('Open in RideTube'), W / 2, retryY + 31, 24, '#dddddd', { literal: true, align: 'center' });
+            cv.target(W / 2 - 150, retryY, 300, 48, () => play(failedDownload.id, failedDownload), 'download:open', 12);
+        }
         function drawFull(cv) {
             const pl = cv.place, s = pl.scale, FW = pl.w / s, SH = pl.h / s, dx = pl.ox / s, dy = pl.oy / s;
             let SW = FW;                                   // the video's part: all of it, or left of the side pane
@@ -1647,32 +1675,14 @@ mgu.run({
             const tg = (x, y, w, h, run, key, r, turn, hold) => { ctls.push({ x, y, w, h }); return cv.target(x - dx, y - dy, w, h, run, key, r, turn, hold); };
             cv.xf(1, 0, 0).fillRect(0, 0, pl.w, pl.h, '#000000');
             if (web && webAllowed()) {
-                const active = web;
-                const invoke = fn => Promise.resolve(fn()).catch(e => { if (web === active) webFailure(e); });
-                if (webFrame) {
-                    const fw = webFrame.width, fh = webFrame.height, scale = Math.min(pl.w/fw, pl.h/fh);
-                    const w = Math.floor(fw*scale), h = Math.floor(fh*scale);
-                    webBox = { x: Math.floor((pl.w-w)/2), y: Math.floor((pl.h-h)/2), w, h, fw, fh };
-                    cv.picture(POOL0 + POOL, webBox.x, webBox.y, w, h, 0);
-                } else cv.text('Opening YouTube…', pl.w/2, pl.h/2, 28, '#ffffff', { literal:true, align:'center' });
+                const controls = drawWebPage(cv, pl.w, pl.h, true);
                 cv.xf();
-                tg(0,0,FW,SH,() => invoke(() => active.page.press()),'ov:web',0,delta => invoke(() => active.page.turn(delta)));
+                tg(0, 0, FW, SH, controls.press, 'ov:web', 0, controls.turn);
                 return;
             }
             if (mode === 'download-error') {
                 cv.xf();
-                say(cv, dlText(failedDownload), webError || failedDownload.title || failedDownload.id);
-                if (noVideo()) {
-                    cv.text(translate('Video returns when parked'), W / 2, 400, 24, C.dim, { literal: true, align: 'center' });
-                } else {
-                    const x = W / 2 - 150, y = 365;
-                    cv.roundRect(x, y, 300, 58, 12, focusKey === 'ov:web' ? '#555555' : '#303030');
-                    cv.text(translate('Open YouTube'), W / 2, y + 38, 25, '#ffffff', { literal: true, align: 'center' });
-                    cv.target(x, y, 300, 58, () => openWeb(failedDownload.id), 'ov:web', 12);
-                }
-                const retryY = 440;
-                cv.text(translate('Open in RideTube'), W / 2, retryY + 31, 24, '#dddddd', { literal: true, align: 'center' });
-                cv.target(W / 2 - 150, retryY, 300, 48, () => play(failedDownload.id, failedDownload), 'download:open', 12);
+                drawDownloadError(cv);
                 return;
             }
             seekBar = null;                                // (set again where this frame draws the bar)
@@ -2174,7 +2184,11 @@ mgu.run({
                 frameNo++;
                 inset(cv);
                 if ((mode === 'player' || mode === 'download-error') && cv.own && cv.place && cv.place.full) drawFull(cv);
-                else if (mode === 'download-error') say(cv, dlText(failedDownload), webError || failedDownload.title || failedDownload.id);
+                else if (web && webAllowed()) {
+                    cv.fillRect(0, 0, W, H, '#000000');
+                    const controls = drawWebPage(cv, W, H, !!cv.place);
+                    cv.target(0, 0, W, H, controls.press, 'ov:web', 0, controls.turn);
+                } else if (mode === 'download-error') drawDownloadError(cv);
                 else {
                     if (browsing()) drawRail(cv);
                     if (mode === 'player') drawPlayer(cv); else if (mode === 'channel') drawChannel(cv); else if (mode === 'results') drawResults(cv);
