@@ -2500,7 +2500,7 @@ def main(argv=None):
     ap.add_argument('--budget', type=int, default=0, help='bytes of RAM the stream may plan for (0: the tmpfs free)')
     ap.add_argument('--start-ms', type=int, default=0, help='--stream: from the fragment holding this point')
     ap.add_argument('--video-only', action='store_true', help='--stream: the audio is there already (a restart)')
-    a = ap.parse_args(argv)
+    a = ap.parse_intermixed_args(argv)
     if (a.start_ms or a.video_only or a.video_dir) and not a.stream:
         fail('--start-ms, --video-only and --video-dir go with --stream')
     global cert_time
